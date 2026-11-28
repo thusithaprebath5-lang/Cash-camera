@@ -1,0 +1,165 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crash Camera Analyzer</title>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+body{font-family:Arial;background:#10131b;color:white;padding:14px;max-width:650px;margin:auto}
+button,input{padding:12px;margin:4px;border-radius:9px;border:0;font-size:16px}
+button{background:#63d6a5;color:#111;font-weight:bold}
+video{width:100%;background:#000;border-radius:12px;margin-top:10px}
+.box{background:#1a2030;padding:14px;border-radius:12px;margin:12px 0}
+.big{font-size:30px;color:#63d6a5;font-weight:bold}
+li{padding:5px}
+</style>
+</head>
+<body>
+<h2>Crash Camera Analyzer</h2>
+<p>Wena phone eke game screen eka camera eken pennanna.</p>
+
+<div class="box">
+<button onclick="startCam()">Camera ON</button>
+<button onclick="stopCam()">Camera OFF</button>
+<video id="video" autoplay playsinline muted></video>
+<p id="status">Camera off</p>
+<button onclick="scan()">Scan screen</button>
+<p>Detected: <span class="big" id="det">--</span></p>
+<button onclick="addDetected()">Add result</button>
+<br><br>
+<input id="manual" type="number" step="0.01" placeholder="Manual multiplier e.g. 2.35">
+<button onclick="addManual()">Add manually</button>
+</div>
+
+<div class="box">
+<h3>Statistics</h3>
+<p>Rounds: <b id="count">0</b></p>
+<p>Average: <b id="avg">--</b></p>
+<p>Lowest / Highest: <b id="range">--</b></p>
+<p>Below 2x: <b id="low">--</b></p>
+<p id="batch">10 rounds collect karanna.</p>
+<button onclick="exportCSV()">Export CSV</button>
+<button onclick="clearData()">Clear</button>
+</div>
+
+<div class="box">
+<h3>Round History</h3>
+<ol id="history"></ol>
+</div>
+
+<p style="color:#ffd166">
+OCR result eka verify karala save karanna. Me tool eka past results analyze karanawa witharai; next crash multiplier eka predict karanna ba.
+</p>
+
+<script>
+let stream=null, worker=null, detected=null;
+let rounds=JSON.parse(localStorage.getItem("crashRounds")||"[]");
+
+async function startCam(){
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({
+   video:{facingMode:{ideal:"environment"}},audio:false
+  });
+  document.getElementById("video").srcObject=stream;
+  document.getElementById("status").textContent="Camera ON";
+ }catch(e){
+  document.getElementById("status").textContent=
+   "Camera error: "+e.message+" . HTTPS page ekak use karanna.";
+ }
+}
+function stopCam(){
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ stream=null;
+ document.getElementById("video").srcObject=null;
+ document.getElementById("status").textContent="Camera OFF";
+}
+async function scan(){
+ const v=document.getElementById("video");
+ if(!stream){alert("Camera ON karanna");return}
+ if(v.videoWidth===0){alert("Camera ready wenakan inna");return}
+ document.getElementById("status").textContent="Reading screen...";
+ try{
+  if(!worker)worker=await Tesseract.createWorker("eng");
+  await worker.setParameters({
+   tessedit_char_whitelist:"0123456789.xX×"
+  });
+  const c=document.createElement("canvas");
+  c.width=v.videoWidth;c.height=v.videoHeight;
+  c.getContext("2d").drawImage(v,0,0);
+  const r=await worker.recognize(c);
+  const text=(r.data.text||"").replace(/,/g,".");
+  const m=text.match(/(\d{1,4}(?:\.\d{1,2})?)\s*[xX×]/);
+  if(m&&Number(m[1])>=1){
+   detected=Number(m[1]);
+   document.getElementById("det").textContent=detected+"x";
+   document.getElementById("status").textContent="Found: "+m[0];
+  }else{
+   document.getElementById("status").textContent=
+    "Multiplier detect une na. Game number eka loku karala Scan again.";
+  }
+ }catch(e){
+  document.getElementById("status").textContent="OCR error: "+e.message;
+ }
+}
+function addDetected(){
+ if(detected===null){alert("Scan result ekak naha");return}
+ if(confirm("Result eka "+detected+"x da?"))addRound(detected);
+}
+function addManual(){
+ let n=Number(document.getElementById("manual").value);
+ if(n>=1&&n<=10000)addRound(n);
+ else alert("Valid multiplier ekak danna");
+}
+function addRound(n){
+ rounds.push({n:Number(n.toFixed(2)),time:new Date().toLocaleTimeString()});
+ localStorage.setItem("crashRounds",JSON.stringify(rounds));
+ detected=null;document.getElementById("det").textContent="--";
+ document.getElementById("manual").value="";
+ render();
+}
+function render(){
+ let a=rounds.map(x=>x.n),count=a.length;
+ document.getElementById("count").textContent=count;
+ if(!count){
+  document.getElementById("avg").textContent="--";
+  document.getElementById("range").textContent="--";
+  document.getElementById("low").textContent="--";
+  document.getElementById("batch").textContent="10 rounds collect karanna.";
+ }else{
+  let avg=a.reduce((x,y)=>x+y,0)/count;
+  let low=a.filter(x=>x<2).length;
+  document.getElementById("avg").textContent=avg.toFixed(2)+"x";
+  document.getElementById("range").textContent=
+   Math.min(...a)+"x / "+Math.max(...a)+"x";
+  document.getElementById("low").textContent=
+   low+" ("+Math.round(low/count*100)+"%)";
+  let start=Math.floor((count-1)/10)*10;
+  let b=a.slice(start);
+  document.getElementById("batch").textContent=
+   "Current 10-round batch: "+b.length+"/10"+
+   (b.length===10?" | Average: "+
+   (b.reduce((x,y)=>x+y,0)/10).toFixed(2)+"x":"");
+ }
+ document.getElementById("history").innerHTML=
+  rounds.slice().reverse().map((r,i)=>
+   "<li>"+(count-i)+". "+r.n+"x - "+r.time+"</li>"
+  ).join("");
+}
+function clearData(){
+ if(confirm("Clear all rounds?")){
+  rounds=[];localStorage.removeItem("crashRounds");render();
+ }
+}
+function exportCSV(){
+ let csv="Round,Multiplier,Time\n"+
+ rounds.map((r,i)=>`${i+1},${r.n},${r.time}`).join("\n");
+ let a=document.createElement("a");
+ a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+ a.download="crash-rounds.csv";a.click();
+}
+render();
+</script>
+</body>
+</html>
